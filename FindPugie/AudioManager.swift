@@ -3,7 +3,7 @@ import Foundation
 
 class AudioManager: ObservableObject {
     static let shared = AudioManager()
-    private var soundEffectPlayer: AVAudioPlayer?
+    private var soundEffectPlayers: [AVAudioPlayer] = [] // One per sound still playing
     private var audioPlayer: AVAudioPlayer?
     
     @Published private var isMusicEnabled: Bool = UserDefaults.standard.bool(forKey: "isMusicEnabled") {
@@ -62,11 +62,12 @@ class AudioManager: ObservableObject {
         let url = URL(fileURLWithPath: path)
         
         do {
-            // Create a new player for each sound effect
+            // Drop finished players, then add a new one so quick taps can overlap
+            soundEffectPlayers.removeAll { !$0.isPlaying }
             let player = try AVAudioPlayer(contentsOf: url)
             player.volume = 0.7 // Slightly quieter than music
             player.play()
-            soundEffectPlayer = player // Keep reference to prevent immediate deallocation
+            soundEffectPlayers.append(player) // Keep a reference until it finishes
         } catch {
             print("Couldn't play sound effect: \(error.localizedDescription)")
         }

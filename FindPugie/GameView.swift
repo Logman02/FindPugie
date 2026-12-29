@@ -24,14 +24,13 @@ struct GameView: View {
     @State private var cloudAnimationTimer: Timer? = nil
     @State private var fadingClouds: [GameIcon] = []
     @State private var backgroundColor: Color = .levelRed
-    @State private var previousBackgroundColor: Color = .clear
+    @State private var playArea: CGSize = .zero // Visible area that icons move in
     @ObservedObject private var audioManager = AudioManager.shared
     
     @Environment(\.presentationMode) var presentationMode
     
     let iconSize: CGFloat = 50
     let cloudIconSize: CGFloat = 80
-    let screenBounds = UIScreen.main.bounds
     let cloudFrames = ["cloud_sprite_1", "cloud_sprite_2", "cloud_sprite_3", "cloud_sprite_4"]
     
     // Difficulty state variable
@@ -44,6 +43,25 @@ struct GameView: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            gameContent
+                .onAppear {
+                    playArea = geometry.size
+                    setupGame()
+                    startTimers()
+                }
+                .onChange(of: geometry.size) { oldSize, newSize in
+                    playArea = newSize
+                    // Place icons again if the first layout had no size yet
+                    if oldSize.width == 0 || oldSize.height == 0 {
+                        setupGame()
+                    }
+                }
+                .onDisappear(perform: stopTimers)
+        }
+    }
+
+    private var gameContent: some View {
         ZStack {
 //            // Background color
 //            Color(white: 0.1)
@@ -157,29 +175,16 @@ struct GameView: View {
                 }
             }
         }
-        .onAppear(perform: setupGame)
-        .onAppear(perform: startTimers)
     }
 
     func continueGame() {
-        // Change background color (ensuring it's different from previous)
-        let availableColors = [Color.levelRed, Color.levelBlue, Color.levelGreen].filter { $0 != previousBackgroundColor }
-        previousBackgroundColor = backgroundColor
+        // Change background color (ensuring it's different from the current one)
+        let availableColors = [Color.levelRed, Color.levelBlue, Color.levelGreen].filter { $0 != backgroundColor }
         backgroundColor = availableColors.randomElement() ?? .levelRed
         
         // Reset the game state
         gameOver = false // Set game over to false, allowing the new game to continue
         timerActive = true // Reactivate the timer to allow movement/animations
-
-        // Set up a new game
-        setupGame()
-
-        // Invalidate existing timers
-        iconMovementTimer?.invalidate()
-        cloudAnimationTimer?.invalidate()
-
-        // Restart the timers
-        startTimers()
 
         // If 10, set to Hard
         if currentStreak >= 10 {
@@ -196,6 +201,10 @@ struct GameView: View {
                 difficulty = .medium
             }
         }
+
+        // Set up the next round after the difficulty is updated, so it applies right away
+        setupGame()
+        startTimers()
     }
 
     func returnToMenu() {
@@ -203,12 +212,6 @@ struct GameView: View {
     }
 
     func setupGame() {
-        // Set initial background color if starting new game
-        if previousBackgroundColor == .clear {
-            backgroundColor = .levelRed
-            previousBackgroundColor = .levelBlue // Force next color to be different
-        }
-        
         // iconCount is total number of icons (including Pugie, circles, and clouds)
         let (iconCount, speedMultiplier, cloudCount): (Int, CGFloat, Int) = {
             switch difficulty {
@@ -225,10 +228,7 @@ struct GameView: View {
                 return GameIcon(
                     id: UUID().uuidString,
                     iconName: "PugieIconGame",
-                    position: CGPoint(
-                        x: CGFloat.random(in: iconSize..<(screenBounds.width - iconSize)),
-                        y: CGFloat.random(in: iconSize..<(screenBounds.height - iconSize))
-                    ),
+                    position: randomPosition(),
                     velocity: CGSize(
                         width: CGFloat.random(in: -2...2) * speedMultiplier,
                         height: CGFloat.random(in: -2...2) * speedMultiplier
@@ -240,10 +240,7 @@ struct GameView: View {
                 return GameIcon(
                     id: UUID().uuidString,
                     iconName: "cloud_sprite",
-                    position: CGPoint(
-                        x: CGFloat.random(in: iconSize..<(screenBounds.width - iconSize)),
-                        y: CGFloat.random(in: iconSize..<(screenBounds.height - iconSize))
-                    ),
+                    position: randomPosition(),
                     velocity: CGSize(
                         width: CGFloat.random(in: -2...2) * speedMultiplier,
                         height: CGFloat.random(in: -2...2) * speedMultiplier
@@ -268,10 +265,7 @@ struct GameView: View {
                 return GameIcon(
                     id: UUID().uuidString,
                     iconName: iconName,
-                    position: CGPoint(
-                        x: CGFloat.random(in: iconSize..<(screenBounds.width - iconSize)),
-                        y: CGFloat.random(in: iconSize..<(screenBounds.height - iconSize))
-                    ),
+                    position: randomPosition(),
                     velocity: CGSize(
                         width: CGFloat.random(in: -2...2) * speedMultiplier,
                         height: CGFloat.random(in: -2...2) * speedMultiplier
@@ -286,7 +280,24 @@ struct GameView: View {
         }
     }
 
+    // Random spot that is fully inside the visible play area
+    func randomPosition() -> CGPoint {
+        CGPoint(
+            x: CGFloat.random(in: iconSize...max(iconSize, playArea.width - iconSize)),
+            y: CGFloat.random(in: iconSize...max(iconSize, playArea.height - iconSize))
+        )
+    }
+
+    func stopTimers() {
+        iconMovementTimer?.invalidate()
+        iconMovementTimer = nil
+        cloudAnimationTimer?.invalidate()
+        cloudAnimationTimer = nil
+    }
+
     func startTimers() {
+        stopTimers() // Never leave an old timer running
+
         // Icon movement timer
         iconMovementTimer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
             moveIcons()
@@ -307,12 +318,16 @@ struct GameView: View {
             icons[i].position.x += icons[i].velocity.width
             icons[i].position.y += icons[i].velocity.height
 
-            // Reverse direction if an icon hits a screen boundary
-            if icons[i].position.x < iconSize || icons[i].position.x > screenBounds.width - iconSize {
-                icons[i].velocity.width *= -1
+            // Send icons back toward the play area when they reach an edge
+            if icons[i].position.x < iconSize {
+                icons[i].velocity.width = abs(icons[i].velocity.width)
+            } else if icons[i].position.x > playArea.width - iconSize {
+                icons[i].velocity.width = -abs(icons[i].velocity.width)
             }
-            if icons[i].position.y < iconSize || icons[i].position.y > screenBounds.height - iconSize {
-                icons[i].velocity.height *= -1
+            if icons[i].position.y < iconSize {
+                icons[i].velocity.height = abs(icons[i].velocity.height)
+            } else if icons[i].position.y > playArea.height - iconSize {
+                icons[i].velocity.height = -abs(icons[i].velocity.height)
             }
         }
         
