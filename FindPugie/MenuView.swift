@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MenuView: View {
-    @State private var highScore: Int = UserDefaults.standard.integer(forKey: "HighScore") // Retrieve stored high score
+    @AppStorage("HighScore") private var highScore: Int = 0 // Loaded from and saved to UserDefaults
     @ObservedObject private var audioManager = AudioManager.shared // Observe the audio manager
 
     var body: some View {
